@@ -1,23 +1,14 @@
-# Environment & secrets
-.env
-
-# Virtual environment
 .venv/
-venv/
-env/
-
-# Python cache
 __pycache__/
-*.py[cod]
-*.pyo
-
-# Logs
-logs/
-
-# IDE
-.vscode/
+*.pyc
+.env
 .idea/
-
-# OS
-.DS_Store
-Thumbs.db
+.vscode/
+dist/
+build/
+*.log
+*.sqlite3
+*.db
+*.zip
+*.tar
+*.gz
