@@ -1,0 +1,10 @@
+openai>=1.30.0
+mcp>=1.0.0
+python-dotenv>=1.0.0
+faiss-cpu
+pypdf 
+numpy
+fastapi 
+uvicorn
+streamlit 
+requests
