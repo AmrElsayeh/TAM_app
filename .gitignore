@@ -1,0 +1,20 @@
+# Python
+__pycache__/
+*.pyc
+
+# Virtual env
+.venv/
+
+# Logs
+logs/
+*.log
+
+# Env files
+.env
+
+# Archives
+*.zip
+
+# IDE
+.vscode/
+.idea/
