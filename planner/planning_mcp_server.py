@@ -25,7 +25,7 @@ from mcp.server.stdio import stdio_server
 from mcp.types import Tool, TextContent
 from openai import OpenAI
 from dotenv import load_dotenv
-from logger import get_logger
+from config.logger import get_logger
 
 load_dotenv()
 

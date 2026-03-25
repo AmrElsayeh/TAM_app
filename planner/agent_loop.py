@@ -1,6 +1,6 @@
 import json
 from openai import OpenAI
-from planner.logger import get_logger
+from config.logger import get_logger
 
 log = get_logger(__name__)
 

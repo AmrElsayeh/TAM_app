@@ -6,7 +6,7 @@ from mcp.client.stdio import stdio_client
 
 from planner.prompts import SYSTEM_PROMPT
 from planner.agent_loop import run_agent_step
-from planner.logger import get_logger
+from config.logger import get_logger
 
 load_dotenv()
 

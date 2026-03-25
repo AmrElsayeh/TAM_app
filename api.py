@@ -77,14 +77,69 @@ app.add_middleware(
 
 # ── Request / Response schemas ────────────────────────────────────────────────
 
-class Preferences(BaseModel):
-    cities:        list[str]       = Field(...,  example=["Riyadh", "AlUla"])
-    duration_days: int             = Field(...,  example=5)
-    num_travelers: int             = Field(...,  example=2)
-    budget_usd:    float | None    = Field(None, example=4000)
-    start_date:    str | None      = Field(None, example="2026-04-10",
-                                           description="ISO date YYYY-MM-DD")
+# class Preferences(BaseModel):
+#     cities:        list[str]       = Field(...,  example=["Riyadh", "AlUla"])
+#     duration_days: int             = Field(...,  example=5)
+#     num_travelers: int             = Field(...,  example=2)
+#     budget_usd:    float | None    = Field(None, example=4000)
+#     start_date:    str | None      = Field(None, example="2026-04-10",
+#                                            description="ISO date YYYY-MM-DD")
+from pydantic import BaseModel, Field
+from typing import List, Optional, Literal
 
+
+class Dependent(BaseModel):
+    member_name: str
+    member_code: str
+
+
+class Preferences(BaseModel):
+    # # Step 0 - Current location
+    # current_country: str = Field(default="Saudi Arabia")
+    # current_city: str
+
+    # Step 1 - Destination
+    destination_country: str = Field(default="Saudi Arabia")
+    destination_city: str
+
+    # Step 2 - Travelers
+    primary_traveler_name: str
+    travelers_count: int
+    duration_days: int
+    dependents: List[Dependent] = []
+
+    # Step 3 - Dates
+    start_date: str  # YYYY-MM-DD
+    end_date: str
+
+    # Step 4 - Budget & hotel & food
+    budget_level: Literal["Budget", "Mid-range", "Luxury"]
+    hotel_style: Literal["3-star", "4-star", "5-star", "Resort", "Family Apartment"]
+    food_preference: Literal[
+        "Local + International",
+        "Halal Focused",
+        "Fine Dining",
+        "Street Food",
+        "Seafood",
+        "Vegetarian"
+    ]
+
+    # Step 5 - Transport & experiences
+    transport_style: Literal[
+        "Taxi + Metro",
+        "Rental Car",
+        "Private Transfer",
+        "Public Transport"
+    ]
+    religious_interest: Literal[
+        "High Priority",
+        "Balanced",
+        "Not a Focus"
+    ]
+    preferred_experiences: List[str]
+
+    # Step 6 - Family mode
+    owner_plans_dependents: Optional[bool] = True
 
 class StartSessionRequest(BaseModel):
     preferences: Preferences
