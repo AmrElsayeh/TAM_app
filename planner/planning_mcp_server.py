@@ -1,16 +1,18 @@
 """
 Saudi Arabia Trip Planning — MCP Server
-Exposes 2 tools:
-  1. plan_trip  — generate full day-by-day itinerary
-  2. book_trip  — delegate to BookingAgent
+Exposes 7 tools:
+  1. plan_trip              — generate full day-by-day itinerary
+  2. book_trip              — delegate to BookingAgent
+  3. check_visa_status      — delegate to VisaAgent
+  4. apply_heritage_permit  — delegate to VisaAgent
+  5. scan_receipt           — delegate to VatAgent
+  6. submit_vat_claim       — delegate to VatAgent
+  7. check_claim_status     — delegate to VatAgent
 """
-
-import sys
-sys.stdout.reconfigure(encoding='utf-8')
-sys.stderr.reconfigure(encoding='utf-8')
 
 import json
 import os
+import sys
 import asyncio
 
 # Ensure the project root (parent of planner/) is on sys.path so that
@@ -18,7 +20,6 @@ import asyncio
 _PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _PROJECT_ROOT not in sys.path:
     sys.path.insert(0, _PROJECT_ROOT)
-
 
 from mcp.server import Server
 from mcp.server.stdio import stdio_server
@@ -82,6 +83,76 @@ async def list_tools() -> list[Tool]:
                 },
                 "required": ["plan_json"]
             }
+        ),
+        # ── Visa tools ────────────────────────────────────────────────────────
+        Tool(
+            name="check_visa_status",
+            description="Check the current Saudi e-Visa application status for a tourist.",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "user_id":         {"type": "string", "description": "Platform user identifier."},
+                    "passport_number": {"type": "string", "description": "Tourist passport number."},
+                },
+                "required": ["user_id", "passport_number"],
+            },
+        ),
+        Tool(
+            name="apply_heritage_permit",
+            description=(
+                "Submit an access permit application for a Saudi heritage site "
+                "such as AlUla, Hegra, or Diriyah."
+            ),
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "user_id":    {"type": "string", "description": "Platform user identifier."},
+                    "site_name":  {"type": "string", "description": "Name of the heritage site."},
+                    "visit_date": {"type": "string", "description": "Visit date in YYYY-MM-DD format."},
+                },
+                "required": ["user_id", "site_name", "visit_date"],
+            },
+        ),
+        # ── VAT tools ──────────────────────────────────────────────────────────
+        Tool(
+            name="scan_receipt",
+            description=(
+                "Extract VAT and merchant information from a scanned receipt image. "
+                "Always call this before submit_vat_claim."
+            ),
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "receipt_image_base64": {"type": "string", "description": "Base64-encoded receipt image."},
+                },
+                "required": ["receipt_image_base64"],
+            },
+        ),
+        Tool(
+            name="submit_vat_claim",
+            description=(
+                "Submit a VAT refund claim to the Saudi Tax Authority. "
+                "Requires receipt_data from scan_receipt."
+            ),
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "user_id":      {"type": "string", "description": "Platform user identifier."},
+                    "receipt_data": {"type": "string", "description": "JSON string from scan_receipt."},
+                },
+                "required": ["user_id", "receipt_data"],
+            },
+        ),
+        Tool(
+            name="check_claim_status",
+            description="Check the status of a submitted VAT refund claim.",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "claim_id": {"type": "string", "description": "Claim reference ID from submit_vat_claim."},
+                },
+                "required": ["claim_id"],
+            },
         ),
     ]
 
@@ -225,6 +296,62 @@ Return ONLY valid JSON, no markdown:
             return [TextContent(type="text", text=json.dumps({"error": msg}))]
         except Exception as exc:
             log.tool_error("book_trip", exc)
+            return [TextContent(type="text", text=json.dumps({"error": str(exc)}))]
+
+    # ── 3 & 4. Visa tools ────────────────────────────────────────────────────────
+    elif name in ("check_visa_status", "apply_heritage_permit"):
+        log.tool_call(name, arguments)
+        try:
+            from visa.visa_agent import VisaAgent  # noqa: PLC0415
+            agent = VisaAgent()
+            if name == "check_visa_status":
+                message = (
+                    f"Check visa status for user_id={arguments['user_id']} "
+                    f"with passport number {arguments['passport_number']}."
+                )
+            else:
+                message = (
+                    f"Apply for a heritage permit for user_id={arguments['user_id']} "
+                    f"to visit {arguments['site_name']} on {arguments['visit_date']}."
+                )
+            result = await agent.run_once(message)
+            log.tool_result(name, result)
+            return [TextContent(type="text", text=result)]
+        except ImportError as exc:
+            msg = f"VisaAgent module not found: {exc}"
+            log.error(msg)
+            return [TextContent(type="text", text=json.dumps({"error": msg}))]
+        except Exception as exc:
+            log.tool_error(name, exc)
+            return [TextContent(type="text", text=json.dumps({"error": str(exc)}))]
+
+    # ── 5, 6 & 7. VAT tools ───────────────────────────────────────────────────
+    elif name in ("scan_receipt", "submit_vat_claim", "check_claim_status"):
+        log.tool_call(name, arguments)
+        try:
+            from vat.vat_agent import VatAgent  # noqa: PLC0415
+            agent = VatAgent()
+            if name == "scan_receipt":
+                message = (
+                    f"Scan this receipt and extract VAT info. "
+                    f"receipt_image_base64={arguments['receipt_image_base64']}"
+                )
+            elif name == "submit_vat_claim":
+                message = (
+                    f"Submit a VAT refund claim for user_id={arguments['user_id']}. "
+                    f"Receipt data: {arguments['receipt_data']}"
+                )
+            else:
+                message = f"Check the status of VAT claim {arguments['claim_id']}."
+            result = await agent.run_once(message)
+            log.tool_result(name, result)
+            return [TextContent(type="text", text=result)]
+        except ImportError as exc:
+            msg = f"VatAgent module not found: {exc}"
+            log.error(msg)
+            return [TextContent(type="text", text=json.dumps({"error": msg}))]
+        except Exception as exc:
+            log.tool_error(name, exc)
             return [TextContent(type="text", text=json.dumps({"error": str(exc)}))]
 
     # ── unknown ───────────────────────────────────────────────────────────────

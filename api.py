@@ -27,17 +27,52 @@ from contextlib import asynccontextmanager
 from typing import Any
 
 import asyncio
-from fastapi import FastAPI, HTTPException
+import json
+import re
+from datetime import datetime
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
+from country_dictionary import COUNTRY_ALIASES, countries_for_dropdown
+from local_assistant import LOCAL_ASSISTANT_MODEL, generate_local_assistant_reply
 from planner.planner_agent import PlannerAgent
-from planner.logger import get_logger
+from config.logger import get_logger
 from session_store import create_session, get_session, delete_session, purge_expired
 
 log = get_logger(__name__)
 
 SERVER_SCRIPT = os.path.join(_PROJECT_ROOT, "planner", "planning_mcp_server.py")
+
+
+def _read_cors_origins() -> list[str]:
+    raw = os.getenv("CORS_ALLOW_ORIGINS", "*").strip()
+    if not raw:
+        return ["*"]
+    if raw == "*":
+        return ["*"]
+    origins = [item.strip() for item in raw.split(",") if item.strip()]
+    return origins or ["*"]
+
+
+def _is_api_auth_enabled() -> bool:
+    enabled_raw = os.getenv("API_AUTH_ENABLED", "").strip().lower()
+    configured_key = os.getenv("API_AUTH_KEY", "").strip()
+    if configured_key:
+        return True
+    return enabled_raw in {"1", "true", "yes", "on"}
+
+
+API_AUTH_ENABLED = _is_api_auth_enabled()
+API_AUTH_KEY = os.getenv("API_AUTH_KEY", "").strip()
+API_AUTH_HEADER = os.getenv("API_AUTH_HEADER", "X-API-Key").strip() or "X-API-Key"
+OPEN_PATH_PREFIXES = (
+    "/health",
+    "/docs",
+    "/openapi.json",
+    "/redoc",
+)
 
 
 # ── Lifespan (startup / shutdown) ─────────────────────────────────────────────
@@ -63,16 +98,41 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title="Saudi Arabia Trip Planner API",
     description="AI-powered trip planning and booking for Saudi Arabia.",
-    version="1.0.0",
+    version="2.0.0",
     lifespan=lifespan,
 )
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],       # tighten this to your frontend domain in production
+    allow_origins=_read_cors_origins(),
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.middleware("http")
+async def api_key_auth_middleware(request: Request, call_next):
+    if not API_AUTH_ENABLED:
+        return await call_next(request)
+
+    path = request.url.path
+    if any(path == prefix or path.startswith(f"{prefix}/") for prefix in OPEN_PATH_PREFIXES):
+        return await call_next(request)
+
+    incoming_key = request.headers.get(API_AUTH_HEADER) or request.headers.get(API_AUTH_HEADER.lower())
+    if not incoming_key:
+        # Optional fallback to Authorization: Bearer <key>
+        auth = request.headers.get("Authorization", "")
+        if auth.lower().startswith("bearer "):
+            incoming_key = auth[7:].strip()
+
+    if not incoming_key or incoming_key != API_AUTH_KEY:
+        return JSONResponse(
+            status_code=401,
+            content={"detail": "Unauthorized: invalid API key."},
+        )
+
+    return await call_next(request)
 
 
 # ── Request / Response schemas ────────────────────────────────────────────────
@@ -84,7 +144,6 @@ app.add_middleware(
 #     budget_usd:    float | None    = Field(None, example=4000)
 #     start_date:    str | None      = Field(None, example="2026-04-10",
 #                                            description="ISO date YYYY-MM-DD")
-from pydantic import BaseModel, Field
 from typing import List, Optional, Literal
 
 
@@ -100,10 +159,10 @@ class Preferences(BaseModel):
 
     # Step 1 - Destination
     destination_country: str = Field(default="Saudi Arabia")
-    destination_city: str
+    destination_city: str = Field(default="Riyadh")
 
     # Step 2 - Travelers
-    primary_traveler_name: str
+    primary_traveler_name: str = Field(default="Mohamed")
     travelers_count: int
     duration_days: int
     dependents: List[Dependent] = []
@@ -179,12 +238,339 @@ class SessionInfoResponse(BaseModel):
     message_count: int
 
 
+class AssistantRequest(BaseModel):
+    system_instruction: str = Field(..., min_length=1, max_length=4000)
+    user_prompt: str = Field(..., min_length=1, max_length=20000)
+    max_tokens: int = Field(400, ge=32, le=8000)
+    temperature: float = Field(0.35, ge=0.0, le=1.0)
+    model_priority: list[str] | None = Field(
+        None,
+        description="Optional explicit model fallback order.",
+    )
+    force_json: bool = Field(
+        False,
+        description="When true, returns strict JSON-object text.",
+    )
+
+
+class AssistantResponse(BaseModel):
+    reply: str
+    model: str
+    usage: dict[str, int] | None = None
+
+
+class CountriesResponse(BaseModel):
+    countries: list[str]
+    aliases: dict[str, list[str]]
+
+
+# ── Visa schemas ──────────────────────────────────────────────────────────────
+ 
+class VisaStatusRequest(BaseModel):
+    user_id:         str = Field(..., example="Mohamed")
+    passport_number: str = Field(..., example="AB1234567")
+ 
+ 
+class HeritagePermitRequest(BaseModel):
+    user_id:    str = Field(..., example="Mohamed")
+    site_name:  str = Field(..., example="AlUla")
+    visit_date: str = Field(..., example="2026-05-15", description="YYYY-MM-DD")
+ 
+ 
+class VisaResponse(BaseModel):
+    reply: str
+ 
+ 
+# ── VAT schemas ───────────────────────────────────────────────────────────────
+ 
+class ScanReceiptRequest(BaseModel):
+    receipt_image_base64: str = Field(..., description="Base64-encoded receipt image.")
+ 
+ 
+class SubmitVatClaimRequest(BaseModel):
+    user_id:      str = Field(..., example="user_42")
+    receipt_data: str = Field(..., description="JSON string returned by /vat/scan-receipt.")
+ 
+ 
+class CheckClaimRequest(BaseModel):
+    claim_id: str = Field(..., example="CLAIM-2026-SA-00773")
+ 
+ 
+class VatResponse(BaseModel):
+    reply: str
+
+
+def _run_local_assistant(request: AssistantRequest) -> tuple[str, str, dict[str, int] | None]:
+    result = generate_local_assistant_reply(
+        system_instruction=request.system_instruction,
+        user_prompt=request.user_prompt,
+        max_tokens=request.max_tokens,
+        force_json=request.force_json,
+    )
+    return result.reply, LOCAL_ASSISTANT_MODEL, result.usage
+
+
+def _extract_quoted_value(label: str, text: str) -> str:
+    pattern = rf"{re.escape(label)}\s*:\s*\"([^\"]*)\""
+    match = re.search(pattern, text, flags=re.IGNORECASE)
+    if not match:
+        return ""
+    return match.group(1).strip()
+
+
+def _extract_profile_from_prompt(text: str) -> dict[str, Any]:
+    for marker in ("Current travel profile JSON:", "Current profile JSON:"):
+        idx = text.find(marker)
+        if idx == -1:
+            continue
+        start = text.find("{", idx)
+        if start == -1:
+            continue
+        try:
+            obj, _ = json.JSONDecoder().raw_decode(text[start:])
+            if isinstance(obj, dict):
+                return obj
+        except Exception:
+            continue
+    return {}
+
+
+def _extract_user_question(user_prompt: str) -> str:
+    for label in ("User question", "User asks", "User message"):
+        value = _extract_quoted_value(label, user_prompt)
+        if value:
+            return value
+    return user_prompt.strip()
+
+
+def _is_create_trip_request(user_prompt: str) -> bool:
+    question = _extract_user_question(user_prompt)
+    text = (question or user_prompt).lower()
+    arabic_text = question or user_prompt
+    return (
+        "create my trip" in text
+        or "create the trip" in text
+        or "build my trip" in text
+        or "plan my trip" in text
+        or "انشئ رحلتي" in arabic_text
+        or "انشئ رحلة" in arabic_text
+        or "انشاء رحله" in arabic_text
+        or "انشاء رحلة" in arabic_text
+    )
+
+
+def _is_structured_assistant_prompt(user_prompt: str) -> bool:
+    lower = user_prompt.lower()
+    return (
+        "extract structured travel fields from the answer" in lower
+        or "generate travel recommendations based on this profile" in lower
+        or "return strict json only in this format" in lower
+        or "write one natural assistant reply" in lower
+        or "practical travel advice for this step only" in lower
+        or "short professional acknowledgment" in lower
+    )
+
+
+def _is_trip_modification_request(user_prompt: str) -> bool:
+    if _is_structured_assistant_prompt(user_prompt):
+        return False
+    question = _extract_user_question(user_prompt)
+    text = question.lower()
+
+    has_modify_keyword = any(
+        keyword in text
+        for keyword in (
+            "modify",
+            "adjust",
+            "change",
+            "update",
+            "revise",
+            "edit",
+            "replan",
+            "rewrite",
+            "replace",
+            "swap",
+            "move day",
+            "day ",
+            "budget",
+        )
+    ) or any(
+        keyword in question
+        for keyword in (
+            "عدل",
+            "عدّل",
+            "تعديل",
+            "غيّر",
+            "غير",
+            "غيرلي",
+            "غير لي",
+            "حدث",
+            "حدّث",
+            "بدل",
+            "استبدل",
+            "اليوم",
+            "الميزانية",
+        )
+    )
+
+    has_trip_context = any(
+        keyword in text
+        for keyword in (
+            "trip",
+            "itinerary",
+            "plan",
+            "day",
+            "journey",
+            "schedule",
+        )
+    ) or any(
+        keyword in question
+        for keyword in (
+            "رحلة",
+            "رحلتي",
+            "الخطة",
+            "البرنامج",
+            "جدول",
+            "المسار",
+        )
+    )
+
+    return has_modify_keyword and has_trip_context
+
+
+def _is_planner_trip_intent(user_prompt: str) -> bool:
+    if _is_structured_assistant_prompt(user_prompt):
+        return False
+    return _is_create_trip_request(user_prompt) or _is_trip_modification_request(user_prompt)
+
+
+def _to_int(value: Any, fallback: int) -> int:
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float):
+        return int(value)
+    if isinstance(value, str):
+        value = value.strip()
+        if value.isdigit():
+            return int(value)
+    return fallback
+
+
+def _normalize_start_date(value: Any) -> str:
+    if not value:
+        return datetime.utcnow().strftime("%Y-%m-%d")
+    text = str(value).strip()
+    # Accept full ISO and reduce to yyyy-mm-dd
+    if len(text) >= 10 and re.match(r"\d{4}-\d{2}-\d{2}", text):
+        return text[:10]
+    parsed = None
+    for fmt in ("%Y/%m/%d", "%d/%m/%Y"):
+        try:
+            parsed = datetime.strptime(text, fmt)
+            break
+        except Exception:
+            continue
+    if parsed:
+        return parsed.strftime("%Y-%m-%d")
+    return datetime.utcnow().strftime("%Y-%m-%d")
+
+
+def _budget_to_usd(value: Any) -> float:
+    text = str(value or "").strip().lower()
+    if text in {"budget", "low", "اقتصادي", "اقتصادية"}:
+        return 1500.0
+    if text in {"mid-range", "mid range", "متوسطة", "متوسط"}:
+        return 3500.0
+    if text in {"luxury", "فاخر", "فاخرة"}:
+        return 7000.0
+    match = re.search(r"(\d+(\.\d+)?)", text)
+    if match:
+        try:
+            return float(match.group(1))
+        except Exception:
+            pass
+    return 3500.0
+
+
+def _build_planner_preferences_from_profile(profile: dict[str, Any]) -> dict[str, Any]:
+    destination_city = str(
+        profile.get("destinationCity")
+        or profile.get("currentCity")
+        or "Riyadh"
+    ).strip() or "Riyadh"
+    return {
+        "cities": [destination_city],
+        "duration_days": _to_int(profile.get("tripDurationDays"), 5),
+        "num_travelers": _to_int(profile.get("familyMembers"), 1),
+        "budget_usd": _budget_to_usd(profile.get("budgetPreference")),
+        "start_date": _normalize_start_date(profile.get("tripStartDate")),
+    }
+
+
+async def _run_create_trip_via_planner(user_prompt: str) -> str | None:
+    profile = _extract_profile_from_prompt(user_prompt)
+    preferences = _build_planner_preferences_from_profile(profile)
+    user_question = _extract_user_question(user_prompt)
+    if _is_trip_modification_request(user_prompt):
+        planner_input = (
+            "Update the current trip plan using this request while keeping the same profile: "
+            f"{user_question}\n"
+            "Return a complete updated day-by-day itinerary."
+        )
+    elif _is_create_trip_request(user_prompt):
+        planner_input = "Generate a complete day-by-day trip plan based on current preferences."
+    else:
+        planner_input = user_question or "Generate a complete day-by-day trip plan."
+
+    agent = PlannerAgent(
+        server_script=SERVER_SCRIPT,
+        preferences_json=preferences,
+    )
+    return await agent.run_once(planner_input)
+
+
 # ── Routes ────────────────────────────────────────────────────────────────────
 
 @app.get("/health")
 def health():
     """Simple liveness check."""
     return {"status": "ok"}
+
+
+@app.get("/meta/countries", response_model=CountriesResponse)
+def countries_meta():
+    return CountriesResponse(
+        countries=countries_for_dropdown(),
+        aliases=COUNTRY_ALIASES,
+    )
+
+
+@app.post("/assistant/reply", response_model=AssistantResponse)
+async def assistant_reply(body: AssistantRequest):
+    """
+    Mobile chat integration endpoint.
+    Uses local apiChat assistant logic (no direct OpenAI call on this route).
+    """
+    try:
+        # Route explicit "create trip" intents to the planner pipeline
+        # so users receive the existing day-by-day itinerary response.
+        if _is_planner_trip_intent(body.user_prompt):
+            planner_reply = await _run_create_trip_via_planner(body.user_prompt)
+            if planner_reply and planner_reply.strip():
+                return AssistantResponse(
+                    reply=planner_reply.strip(),
+                    model="apichat-planner-v1",
+                    usage=None,
+                )
+
+        reply, model, usage = await asyncio.to_thread(_run_local_assistant, body)
+        return AssistantResponse(reply=reply, model=model, usage=usage)
+    except RuntimeError as exc:
+        log.error(f"Assistant runtime failure: {exc}")
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except Exception as exc:  # noqa: BLE001
+        log.error("Assistant request failed", exc_info=True)
+        raise HTTPException(status_code=500, detail=f"Assistant request failed: {exc}") from exc
 
 
 @app.post("/session/start", response_model=StartSessionResponse, status_code=201)

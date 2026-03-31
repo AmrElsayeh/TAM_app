@@ -16,7 +16,7 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any
 
-from planner.logger import get_logger
+from config.logger import get_logger
 
 log = get_logger(__name__)
 

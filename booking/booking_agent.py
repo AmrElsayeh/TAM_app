@@ -10,7 +10,7 @@ from mcp.client.stdio import stdio_client
 # ── add the project root to sys.path so shared modules (logger, etc.) resolve
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from planner.logger import get_logger  # noqa: E402
+from config.logger import get_logger  # noqa: E402
 
 load_dotenv()
 

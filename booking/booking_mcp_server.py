@@ -4,7 +4,7 @@ import sys
 # ── add project root to sys.path so the shared logger resolves
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from planner.logger import get_logger  # noqa: E402
+from config.logger import get_logger  # noqa: E402
 from mcp.server.fastmcp import FastMCP
 
 log = get_logger(__name__)

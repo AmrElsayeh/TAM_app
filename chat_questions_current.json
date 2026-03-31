@@ -1,0 +1,351 @@
+{
+  "schema_version": "1.0",
+  "generated_at": "2026-03-25",
+  "source_files": [
+    "lib/features/chat/chat_controller.dart",
+    "lib/features/chat/chat_screen.dart"
+  ],
+  "scope": {
+    "trip_mode": "domestic_saudi_only",
+    "fixed_current_country": "Saudi Arabia",
+    "fixed_destination_country": "Saudi Arabia",
+    "notes": [
+      "No non-Saudi country selection in current chat flow.",
+      "Both origin and destination countries are always Saudi Arabia."
+    ]
+  },
+  "main_flow_questions": [
+    {
+      "step_index": 0,
+      "question_id": "current_location",
+      "question_text": "Select your current country and city.",
+      "ui_controls": [
+        {
+          "field": "current_country",
+          "type": "fixed_value",
+          "value": "Saudi Arabia"
+        },
+        {
+          "field": "current_city",
+          "type": "dropdown_dynamic",
+          "source": "Saudi cities from supported cities + fallback list"
+        }
+      ],
+      "encoded_answer_template": "Current country: Saudi Arabia. Current city: {current_city}.",
+      "output_fields": [
+        "currentCountry",
+        "currentlyInsideSaudi"
+      ]
+    },
+    {
+      "step_index": 1,
+      "question_id": "destination_location",
+      "question_text": "Select your destination country and city.",
+      "ui_controls": [
+        {
+          "field": "destination_country",
+          "type": "fixed_value",
+          "value": "Saudi Arabia"
+        },
+        {
+          "field": "destination_city",
+          "type": "dropdown_dynamic",
+          "source": "Saudi cities from supported cities + fallback list"
+        }
+      ],
+      "encoded_answer_template": "Destination country: Saudi Arabia. Destination city: {destination_city}.",
+      "output_fields": [
+        "destinationCountry",
+        "destinationCity",
+        "tripInsideSaudi",
+        "tripInsideCurrentCountry"
+      ]
+    },
+    {
+      "step_index": 2,
+      "question_id": "travelers_and_family",
+      "question_text": "Choose travelers count, trip duration, and family member names.",
+      "ui_controls": [
+        {
+          "field": "primary_traveler_name",
+          "type": "text"
+        },
+        {
+          "field": "travelers_count",
+          "type": "dropdown_range",
+          "min": 1,
+          "max": 200
+        },
+        {
+          "field": "duration_days",
+          "type": "dropdown_fixed",
+          "options": [
+            3,
+            4,
+            5,
+            6,
+            7,
+            10,
+            14,
+            21
+          ]
+        },
+        {
+          "field": "dependents",
+          "type": "dynamic_repeater",
+          "repeat_count_formula": "travelers_count - 1",
+          "sub_fields": [
+            {
+              "name": "member_name",
+              "type": "text",
+              "required": true
+            },
+            {
+              "name": "member_code",
+              "type": "auto_4_digit_unique",
+              "required": true
+            }
+          ]
+        }
+      ],
+      "encoded_answer_template": "Primary traveler name: {primary_traveler_name}. Primary traveler code: 0000. Travelers: {travelers_count}. Duration: {duration_days} days. Dependents: {name1#code1|name2#code2|...|none}.",
+      "output_fields": [
+        "primaryTravelerName",
+        "primaryTravelerCode",
+        "familyMembers",
+        "tripDurationDays",
+        "familyDependents"
+      ]
+    },
+    {
+      "step_index": 3,
+      "question_id": "trip_dates",
+      "question_text": "Choose your trip date range (from - to).",
+      "ui_controls": [
+        {
+          "field": "trip_start_date",
+          "type": "date_picker",
+          "format": "YYYY-MM-DD"
+        },
+        {
+          "field": "trip_end_date",
+          "type": "date_picker",
+          "format": "YYYY-MM-DD",
+          "rule": "must be after start date"
+        }
+      ],
+      "encoded_answer_template": "Trip from {start_date} to {end_date}.",
+      "output_fields": [
+        "tripStartDate",
+        "tripDurationDays"
+      ]
+    },
+    {
+      "step_index": 4,
+      "question_id": "budget_hotel_food",
+      "question_text": "Choose budget, hotel style, and food preference.",
+      "ui_controls": [
+        {
+          "field": "budget_level",
+          "type": "dropdown_fixed",
+          "options": [
+            "Budget",
+            "Mid-range",
+            "Luxury"
+          ]
+        },
+        {
+          "field": "hotel_style",
+          "type": "dropdown_fixed",
+          "options": [
+            "3-star",
+            "4-star",
+            "5-star",
+            "Resort",
+            "Family Apartment"
+          ]
+        },
+        {
+          "field": "food_preference",
+          "type": "dropdown_fixed",
+          "options": [
+            "Local + International",
+            "Halal Focused",
+            "Fine Dining",
+            "Street Food",
+            "Seafood",
+            "Vegetarian"
+          ]
+        }
+      ],
+      "encoded_answer_template": "Budget: {budget_level}. Hotel preference: {hotel_style}. Food preference: {food_preference}.",
+      "output_fields": [
+        "budgetPreference",
+        "hotelPreference",
+        "foodPreference"
+      ]
+    },
+    {
+      "step_index": 5,
+      "question_id": "religious_transport_experiences",
+      "question_text": "Choose religious interest, transport style, and top experiences.",
+      "ui_controls": [
+        {
+          "field": "transport_style",
+          "type": "dropdown_fixed",
+          "options": [
+            "Taxi + Metro",
+            "Rental Car",
+            "Private Transfer",
+            "Public Transport"
+          ]
+        },
+        {
+          "field": "religious_interest",
+          "type": "dropdown_fixed",
+          "options": [
+            "High Priority",
+            "Balanced",
+            "Not a Focus"
+          ]
+        },
+        {
+          "field": "preferred_experiences",
+          "type": "multi_select_fixed",
+          "options": [
+            "Tourist Attractions",
+            "Religious Sites",
+            "Tours & Activities",
+            "Entertainment",
+            "Shopping Areas",
+            "Local Experiences"
+          ]
+        }
+      ],
+      "encoded_answer_template": "Transport style: {transport_style}. Religious interest: {religious_interest}. Preferred experiences: {experience_1, experience_2, ...}.",
+      "output_fields": [
+        "transportationPreference",
+        "religiousPreference",
+        "activitiesPreference",
+        "foodPreference"
+      ]
+    },
+    {
+      "step_index": 6,
+      "question_id": "dependent_planner_mode",
+      "question_text": "For family members: who should complete their preference questions?",
+      "condition": "shown only if travelers_count > 1",
+      "ui_controls": [
+        {
+          "field": "family_preferences_completion",
+          "type": "dropdown_fixed",
+          "options": [
+            "Main traveler will fill preferences",
+            "Each member logs in with code"
+          ]
+        }
+      ],
+      "encoded_answer_template": "Family planner: {owner|dependents}.",
+      "output_fields": [
+        "ownerPlansDependents"
+      ]
+    }
+  ],
+  "dependent_flows": {
+    "owner_fills_dependents": {
+      "question_text_template": "Set preferences for {member_name} ({member_code}): choose restaurant style, attraction style, and activity style.",
+      "ui_controls": [
+        {
+          "field": "restaurants_preference",
+          "type": "dropdown_fixed",
+          "options": [
+            "Family Friendly",
+            "Seafood",
+            "Fine Dining",
+            "Local Food",
+            "Fast Casual",
+            "Vegetarian"
+          ]
+        },
+        {
+          "field": "attractions_preference",
+          "type": "dropdown_fixed",
+          "options": [
+            "Landmarks",
+            "Museums",
+            "Nature",
+            "Shopping Districts",
+            "Religious Sites",
+            "City Walks"
+          ]
+        },
+        {
+          "field": "activities_preference",
+          "type": "dropdown_fixed",
+          "options": [
+            "Balanced",
+            "Relaxing",
+            "Adventure",
+            "Cultural",
+            "Nightlife",
+            "Family Activities"
+          ]
+        }
+      ],
+      "encoded_answer_template": "Dependent code: {member_code}. Dependent name: {member_name}. Restaurants preference: {restaurants_preference}. Attractions preference: {attractions_preference}. Activities preference: {activities_preference}."
+    },
+    "dependent_login_quick_flow": {
+      "question_text": "Choose your personal preferences: restaurants, attractions, and activities.",
+      "ui_controls": [
+        {
+          "field": "restaurants_preference",
+          "type": "dropdown_fixed",
+          "options": [
+            "Family Friendly",
+            "Local Food",
+            "Seafood",
+            "Fine Dining",
+            "Street Food",
+            "Vegetarian"
+          ]
+        },
+        {
+          "field": "attractions_preference",
+          "type": "dropdown_fixed",
+          "options": [
+            "Landmarks",
+            "Museums",
+            "Nature",
+            "Religious Sites",
+            "Shopping Areas",
+            "Family Parks"
+          ]
+        },
+        {
+          "field": "activities_preference",
+          "type": "dropdown_fixed",
+          "options": [
+            "Balanced",
+            "Cultural",
+            "Adventure",
+            "Relaxing",
+            "Nightlife",
+            "Family Activities"
+          ]
+        }
+      ],
+      "encoded_answer_template": "Restaurants preference: {restaurants_preference}. Attractions preference: {attractions_preference}. Activities preference: {activities_preference}."
+    }
+  },
+  "saudi_city_source": {
+    "controller_provider": "supported_cities_v1 (SharedPreferences)",
+    "country_filter": "country == Saudi Arabia",
+    "fallback_major_cities": [
+      "Riyadh",
+      "Jeddah",
+      "Makkah",
+      "Madinah",
+      "Dammam"
+    ]
+  }
+}
